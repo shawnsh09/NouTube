@@ -1,0 +1,145 @@
+name: Build Siftcon APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Rebrand NouTube to Siftcon
+        run: |
+          sudo apt-get update && sudo apt-get install -y python3-pil
+          python3 - << 'EOF'
+          import json, glob, re, os
+          from PIL import Image
+
+          if not os.path.exists("siftcon-icon.png"):
+              raise FileNotFoundError("siftcon-icon.png repo ke root folder mein nahi mili!")
+
+          src = Image.open("siftcon-icon.png").convert("RGBA")
+          icon_1024 = src.resize((1024, 1024), Image.LANCZOS)
+          icon_1024.save("assets/images/icon.png")
+          icon_1024.save("assets/images/splash-icon.png")
+          icon_1024.save("assets/images/monochrome-icon.png")
+
+          adaptive = Image.new("RGBA", (1024, 1024), (20, 20, 22, 255))
+          inner = src.resize((720, 720), Image.LANCZOS)
+          adaptive.paste(inner, (152, 152), inner)
+          adaptive.save("assets/images/adaptive-icon.png")
+
+          with open("app.config.ts", "r", encoding="utf-8") as f:
+              cfg = f.read()
+
+          cfg = cfg.replace("name: 'NouTube'", "name: 'Siftcon'")
+          cfg = cfg.replace("slug: 'noutube'", "slug: 'siftcon'")
+          cfg = cfg.replace("scheme: 'noutube'", "scheme: 'siftcon'")
+          cfg = cfg.replace("package: 'jp.nonbili.noutube'", "package: 'com.siftcon.app'")
+          cfg = cfg.replace("backgroundColor: '#ffffff'", "backgroundColor: '#141416'")
+
+          with open("app.config.ts", "w", encoding="utf-8") as f:
+              f.write(cfg)
+
+          def replace_vals(obj):
+              if isinstance(obj, dict):
+                  return {k: replace_vals(v) for k, v in obj.items()}
+              if isinstance(obj, list):
+                  return [replace_vals(v) for v in obj]
+              if isinstance(obj, str):
+                  return obj.replace("NouTube", "Siftcon")
+              return obj
+
+          for path in glob.glob("locales/*.json"):
+              with open(path, "r", encoding="utf-8") as f:
+                  data = json.load(f)
+              with open(path, "w", encoding="utf-8") as f:
+                  json.dump(replace_vals(data), f, ensure_ascii=False, indent=2)
+
+          about_file = "components/modal/SettingsTree.tsx"
+          with open(about_file, "r", encoding="utf-8") as f:
+              tsx = f.read()
+
+          new_about = """      case 'about':
+                  return (
+                    <View className="gap-6">
+                      <View className="rounded-[28px] bg-white dark:bg-zinc-900 px-5 py-5">
+                        <NouText className="text-[11px] uppercase tracking-[0.18em] text-zinc-600 dark:text-zinc-500">
+                          Siftcon
+                        </NouText>
+                        <NouText className="mt-2 text-xl font-semibold tracking-tight">v{version}</NouText>
+                        <NouText className="mt-4 text-sm leading-6 text-zinc-600 dark:text-zinc-400">
+                          Developed by ShawnSh under Sift Horizon Interactive, made by using an open-source project and is free for everyone
+                        </NouText>
+                      </View>
+                    </View>
+                  )
+
+                default: {"""
+
+          pattern = re.compile(r"      case 'about':[\s\S]*?      default: \{")
+          if not pattern.search(tsx):
+              raise RuntimeError("SettingsTree.tsx mein About section nahi mila!")
+          tsx = pattern.sub(new_about, tsx, count=1)
+
+          with open(about_file, "w", encoding="utf-8") as f:
+              f.write(tsx)
+
+          print("Rebrand to Siftcon completed successfully!")
+          EOF
+
+      - name: Install and Prebuild Android
+        run: |
+          bun link
+          bun install --frozen-lockfile
+          bun bundle:es
+          bun expo prebuild -p android --clean --no-install
+
+      - name: Build Release APKs
+        run: ./gradlew assembleFullRelease
+        working-directory: android
+
+      - name: Sign Release APKs
+        run: |
+          BUILD_TOOLS="/usr/local/lib/android/sdk/build-tools/$(ls /usr/local/lib/android/sdk/build-tools/ | tail -n 1)"
+          keytool -genkeypair -v \
+            -keystore siftcon.jks \
+            -alias siftcon \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass siftcon123 -keypass siftcon123 \
+            -dname "CN=ShawnSh, OU=Sift Horizon Interactive, O=Siftcon, L=Indore, S=MP, C=IN"
+
+          mkdir -p signed_apks
+          for apk in android/app/build/outputs/apk/full/release/*.apk; do
+            base=$(basename "$apk")
+            out=$(echo "$base" | sed -E 's/^app-full-/Siftcon-/; s/-release(-unsigned)?\.apk$/.apk/')
+            "$BUILD_TOOLS/zipalign" -p -f 4 "$apk" "aligned_$base"
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks siftcon.jks \
+              --ks-pass pass:siftcon123 \
+              --key-pass pass:siftcon123 \
+              --ks-key-alias siftcon \
+              --out "signed_apks/$out" \
+              "aligned_$base"
+          done
+          ls -lh signed_apks/
+
+      - name: Upload Siftcon APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: Siftcon-APKs
+          path: signed_apks/*.apk
+          
