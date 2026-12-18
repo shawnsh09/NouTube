@@ -27,7 +27,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
 
-      - name: Rebrand, Clean Settings & Add Smooth Full-Screen Launch Animation
+      - name: Rebrand & Clean Settings (Seamless Dark Native Splash)
         run: |
           sudo apt-get update && sudo apt-get install -y python3-pil
           python3 - << 'EOF'
@@ -43,13 +43,13 @@ jobs:
               pkg = json.load(f)
           noutube_ver = pkg.get("version", "0.7.12")
 
-          # 1. Icons & Seamless #121214 Dark Splash Icon (matches exact corner RGB)
+          # 1. Icons & Seamless #121214 Dark Splash Icon (blends directly into dark native splash)
           src = Image.open("siftcon-icon.png").convert("RGBA")
           icon_1024 = src.resize((1024, 1024), Image.LANCZOS)
           icon_1024.save("assets/images/icon.png")
           icon_1024.save("assets/images/monochrome-icon.png")
 
-          bg_rgb = (18, 18, 20, 255)  # #121214
+          bg_rgb = (18, 18, 20, 255)  # #121214 exact match to icon corners
           adaptive = Image.new("RGBA", (1024, 1024), bg_rgb)
           inner = src.resize((720, 720), Image.LANCZOS)
           adaptive.paste(inner, (152, 152), inner)
@@ -73,7 +73,7 @@ jobs:
           with open("app.config.ts", "w", encoding="utf-8") as f:
               f.write(cfg)
 
-          # 3. Replace NouTube -> Siftcon in locale values & fix about.hint to match About page
+          # 3. Replace NouTube -> Siftcon in locale values & match about.hint
           def replace_vals(obj):
               if isinstance(obj, dict):
                   return {k: replace_vals(v) for k, v in obj.items()}
@@ -92,7 +92,7 @@ jobs:
               with open(path, "w", encoding="utf-8") as f:
                   json.dump(data, f, ensure_ascii=False, indent=2)
 
-          # 4. Clean SettingsTree.tsx (Remove User Styles & Sync, Show Siftcon v2.16 + NouTube Core version)
+          # 4. Clean SettingsTree.tsx (Remove User Styles & Sync, Show Siftcon v2.16 + NouTube Core)
           about_file = "components/modal/SettingsTree.tsx"
           with open(about_file, "r", encoding="utf-8") as f:
               tsx = f.read()
@@ -111,7 +111,6 @@ jobs:
               raise RuntimeError("Sync row nahi mila!")
           tsx = sync_pat.sub("", tsx, count=1)
 
-          # Show Siftcon v2.16 in the Settings -> About row badge
           tsx = tsx.replace("meta={`v${version}`}", f"meta=\"v{siftcon_ver}\"")
 
           new_about = f"""      case 'about':
@@ -160,145 +159,7 @@ jobs:
           with open(about_file, "w", encoding="utf-8") as f:
               f.write(tsx)
 
-          # 5. Full-Screen Native Modal Opening Animation in app/_layout.tsx (Zero Bottom-Bar Glitch!)
-          layout_file = "app/_layout.tsx"
-          with open(layout_file, "r", encoding="utf-8") as f:
-              layout = f.read()
-
-          layout = layout.replace(
-              "import { AppState, Appearance, View, useColorScheme } from 'react-native'",
-              "import { Animated, AppState, Appearance, Easing, Image, Modal, StyleSheet, View, useColorScheme } from 'react-native'"
-          )
-          layout = layout.replace(
-              "import { useEffect } from 'react'",
-              "import { useEffect, useRef, useState } from 'react'"
-          )
-
-          splash_component = """
-          function SiftconLaunchOverlay() {
-            const [done, setDone] = useState(false)
-            const rootOpacity = useRef(new Animated.Value(1)).current
-            const rootScale = useRef(new Animated.Value(1)).current
-            const iconScale = useRef(new Animated.Value(0.88)).current
-            const iconOpacity = useRef(new Animated.Value(0)).current
-            const textOpacity = useRef(new Animated.Value(0)).current
-            const textY = useRef(new Animated.Value(12)).current
-
-            useEffect(() => {
-              Animated.sequence([
-                Animated.parallel([
-                  Animated.timing(iconOpacity, {
-                    toValue: 1,
-                    duration: 280,
-                    easing: Easing.out(Easing.cubic),
-                    useNativeDriver: true,
-                  }),
-                  Animated.spring(iconScale, {
-                    toValue: 1,
-                    friction: 8,
-                    tension: 70,
-                    useNativeDriver: true,
-                  }),
-                  Animated.timing(textOpacity, {
-                    toValue: 1,
-                    duration: 320,
-                    delay: 120,
-                    easing: Easing.out(Easing.cubic),
-                    useNativeDriver: true,
-                  }),
-                  Animated.timing(textY, {
-                    toValue: 0,
-                    duration: 320,
-                    delay: 120,
-                    easing: Easing.out(Easing.cubic),
-                    useNativeDriver: true,
-                  }),
-                ]),
-                Animated.delay(420),
-                Animated.parallel([
-                  Animated.timing(rootOpacity, {
-                    toValue: 0,
-                    duration: 300,
-                    easing: Easing.inOut(Easing.cubic),
-                    useNativeDriver: true,
-                  }),
-                  Animated.timing(rootScale, {
-                    toValue: 1.05,
-                    duration: 300,
-                    easing: Easing.inOut(Easing.cubic),
-                    useNativeDriver: true,
-                  }),
-                ]),
-              ]).start(() => setDone(true))
-            }, [iconOpacity, iconScale, rootOpacity, rootScale, textOpacity, textY])
-
-            if (done) return null
-
-            return (
-              <Modal visible={!done} transparent animationType="none" statusBarTranslucent>
-                <Animated.View
-                  pointerEvents="none"
-                  style={[
-                    StyleSheet.absoluteFillObject,
-                    {
-                      backgroundColor: '#121214',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      opacity: rootOpacity,
-                      transform: [{ scale: rootScale }],
-                    },
-                  ]}
-                >
-                  <Animated.View style={{ opacity: iconOpacity, transform: [{ scale: iconScale }] }}>
-                    <Image
-                      source={require('../assets/images/icon.png')}
-                      style={{ width: 104, height: 104, borderRadius: 26 }}
-                      resizeMode="cover"
-                    />
-                  </Animated.View>
-                  <Animated.Text
-                    style={{
-                      marginTop: 18,
-                      fontSize: 24,
-                      fontWeight: '700',
-                      letterSpacing: -0.5,
-                      color: '#f5f5f5',
-                      opacity: textOpacity,
-                      transform: [{ translateY: textY }],
-                    }}
-                  >
-                    Siftcon
-                  </Animated.Text>
-                  <Animated.Text
-                    style={{
-                      marginTop: 6,
-                      fontSize: 12,
-                      fontWeight: '500',
-                      letterSpacing: 0.4,
-                      color: '#8e8e93',
-                      opacity: textOpacity,
-                      transform: [{ translateY: textY }],
-                    }}
-                  >
-                    Sift Horizon Interactive
-                  </Animated.Text>
-                </Animated.View>
-              </Modal>
-            )
-          }
-
-          function RootLayoutContent() {"""
-
-          if "function RootLayoutContent()" not in layout or "<Slot />" not in layout:
-              raise RuntimeError("app/_layout.tsx anchors nahi mile!")
-
-          layout = layout.replace("function RootLayoutContent() {", splash_component, 1)
-          layout = layout.replace("<Slot />", "<Slot />\n      <SiftconLaunchOverlay />", 1)
-
-          with open(layout_file, "w", encoding="utf-8") as f:
-              f.write(layout)
-
-          print(f"Siftcon v{siftcon_ver} (Core: NouTube v{noutube_ver}) patched cleanly!")
+          print(f"Siftcon v{siftcon_ver} (Core: NouTube v{noutube_ver}) ready with seamless dark native splash!")
           EOF
 
       - name: Install and Prebuild Android
@@ -350,5 +211,5 @@ jobs:
           else
             gh release create "$TAG" signed_apks/Siftcon-arm64-v8a.apk \
               --title "Siftcon $TAG" \
-              --notes "Siftcon $TAG (Core: NouTube v${CORE_VER}) — Full-screen launch animation, updated About screen, and streamlined Settings."
+              --notes "Siftcon $TAG (Core: NouTube v${CORE_VER}) — Seamless dark splash, updated About screen, and streamlined Settings."
           fi
