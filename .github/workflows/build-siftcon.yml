@@ -3,6 +3,9 @@ name: Build Siftcon APK
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,7 +24,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
 
-      - name: Rebrand NouTube to Siftcon
+      - name: Rebrand, Clean Settings & Add Smooth Launch Animation
         run: |
           sudo apt-get update && sudo apt-get install -y python3-pil
           python3 - << 'EOF'
@@ -31,17 +34,19 @@ jobs:
           if not os.path.exists("siftcon-icon.png"):
               raise FileNotFoundError("siftcon-icon.png repo ke root folder mein nahi mili!")
 
+          # 1. Icons & Seamless Dark Splash Icon
           src = Image.open("siftcon-icon.png").convert("RGBA")
           icon_1024 = src.resize((1024, 1024), Image.LANCZOS)
           icon_1024.save("assets/images/icon.png")
-          icon_1024.save("assets/images/splash-icon.png")
           icon_1024.save("assets/images/monochrome-icon.png")
 
           adaptive = Image.new("RGBA", (1024, 1024), (20, 20, 22, 255))
           inner = src.resize((720, 720), Image.LANCZOS)
           adaptive.paste(inner, (152, 152), inner)
           adaptive.save("assets/images/adaptive-icon.png")
+          adaptive.save("assets/images/splash-icon.png")
 
+          # 2. Update app.config.ts (Name, Package ID, Seamless #141416 Splash BG)
           with open("app.config.ts", "r", encoding="utf-8") as f:
               cfg = f.read()
 
@@ -50,10 +55,13 @@ jobs:
           cfg = cfg.replace("scheme: 'noutube'", "scheme: 'siftcon'")
           cfg = cfg.replace("package: 'jp.nonbili.noutube'", "package: 'com.siftcon.app'")
           cfg = cfg.replace("backgroundColor: '#ffffff'", "backgroundColor: '#141416'")
+          cfg = cfg.replace("backgroundColor: '#f9fafb'", "backgroundColor: '#141416'")
+          cfg = cfg.replace("backgroundColor: '#27272a'", "backgroundColor: '#141416'")
 
           with open("app.config.ts", "w", encoding="utf-8") as f:
               f.write(cfg)
 
+          # 3. Replace NouTube -> Siftcon in all locale JSON values
           def replace_vals(obj):
               if isinstance(obj, dict):
                   return {k: replace_vals(v) for k, v in obj.items()}
@@ -69,9 +77,24 @@ jobs:
               with open(path, "w", encoding="utf-8") as f:
                   json.dump(replace_vals(data), f, ensure_ascii=False, indent=2)
 
+          # 4. Clean SettingsTree.tsx (Remove User Styles & Sync, Replace About Screen)
           about_file = "components/modal/SettingsTree.tsx"
           with open(about_file, "r", encoding="utf-8") as f:
               tsx = f.read()
+
+          styles_pat = re.compile(
+              r"(<SettingsNavRow\s+title=\{t\('settings\.blocklist\.label'\)\}[\s\S]*?onPress=\{\(\) => pushPage\('blocklist'\)\}\s*)/>\s*<SettingsNavRow\s+title=\{t\('settings\.userStyles\.label'\)\}[\s\S]*?isLast\s*/>"
+          )
+          if not styles_pat.search(tsx):
+              raise RuntimeError("User Styles row nahi mila!")
+          tsx = styles_pat.sub(r"\1isLast\n                />", tsx, count=1)
+
+          sync_pat = re.compile(
+              r"\s*<SettingsNavRow\s+title=\{t\('sync\.label'\)\}[\s\S]*?onPress=\{\(\) => pushPage\('sync'\)\}\s*/>"
+          )
+          if not sync_pat.search(tsx):
+              raise RuntimeError("Sync row nahi mila!")
+          tsx = sync_pat.sub("", tsx, count=1)
 
           new_about = """      case 'about':
                   return (
@@ -90,15 +113,129 @@ jobs:
 
                 default: {"""
 
-          pattern = re.compile(r"      case 'about':[\s\S]*?      default: \{")
-          if not pattern.search(tsx):
-              raise RuntimeError("SettingsTree.tsx mein About section nahi mila!")
-          tsx = pattern.sub(new_about, tsx, count=1)
+          about_pat = re.compile(r"      case 'about':[\s\S]*?      default: \{")
+          if not about_pat.search(tsx):
+              raise RuntimeError("About section nahi mila!")
+          tsx = about_pat.sub(new_about, tsx, count=1)
 
           with open(about_file, "w", encoding="utf-8") as f:
               f.write(tsx)
 
-          print("Rebrand to Siftcon completed successfully!")
+          # 5. Add Smooth Native Opening Animation in app/_layout.tsx
+          layout_file = "app/_layout.tsx"
+          with open(layout_file, "r", encoding="utf-8") as f:
+              layout = f.read()
+
+          layout = layout.replace(
+              "import { AppState, Appearance, View, useColorScheme } from 'react-native'",
+              "import { Animated, AppState, Appearance, Easing, Image, StyleSheet, Text, View, useColorScheme } from 'react-native'"
+          )
+          layout = layout.replace(
+              "import { useEffect } from 'react'",
+              "import { useEffect, useRef, useState } from 'react'"
+          )
+
+          splash_component = """
+          function SiftconLaunchOverlay() {
+            const [done, setDone] = useState(false)
+            const containerOpacity = useRef(new Animated.Value(1)).current
+            const iconScale = useRef(new Animated.Value(0.86)).current
+            const iconOpacity = useRef(new Animated.Value(0)).current
+            const textOpacity = useRef(new Animated.Value(0)).current
+            const textTranslateY = useRef(new Animated.Value(10)).current
+
+            useEffect(() => {
+              Animated.sequence([
+                Animated.parallel([
+                  Animated.timing(iconOpacity, {
+                    toValue: 1,
+                    duration: 280,
+                    easing: Easing.out(Easing.cubic),
+                    useNativeDriver: true,
+                  }),
+                  Animated.spring(iconScale, {
+                    toValue: 1,
+                    friction: 7,
+                    tension: 65,
+                    useNativeDriver: true,
+                  }),
+                  Animated.timing(textOpacity, {
+                    toValue: 1,
+                    duration: 300,
+                    delay: 110,
+                    easing: Easing.out(Easing.cubic),
+                    useNativeDriver: true,
+                  }),
+                  Animated.timing(textTranslateY, {
+                    toValue: 0,
+                    duration: 300,
+                    delay: 110,
+                    easing: Easing.out(Easing.cubic),
+                    useNativeDriver: true,
+                  }),
+                ]),
+                Animated.delay(320),
+                Animated.timing(containerOpacity, {
+                  toValue: 0,
+                  duration: 280,
+                  easing: Easing.inOut(Easing.cubic),
+                  useNativeDriver: true,
+                }),
+              ]).start(() => setDone(true))
+            }, [containerOpacity, iconOpacity, iconScale, textOpacity, textTranslateY])
+
+            if (done) return null
+
+            return (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFillObject,
+                  {
+                    backgroundColor: '#141416',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    zIndex: 9999,
+                    opacity: containerOpacity,
+                  },
+                ]}
+              >
+                <Animated.View style={{ opacity: iconOpacity, transform: [{ scale: iconScale }] }}>
+                  <Image
+                    source={require('../assets/images/icon.png')}
+                    style={{ width: 96, height: 96, borderRadius: 24 }}
+                    resizeMode="cover"
+                  />
+                </Animated.View>
+                <Animated.Text
+                  style={{
+                    marginTop: 16,
+                    fontSize: 22,
+                    fontWeight: '700',
+                    letterSpacing: -0.4,
+                    color: '#f5f1ee',
+                    opacity: textOpacity,
+                    transform: [{ translateY: textTranslateY }],
+                  }}
+                >
+                  Siftcon
+                </Animated.Text>
+              </Animated.View>
+            )
+          }
+
+          function RootLayoutContent() {"""
+
+          if "function RootLayoutContent()" not in layout or "<Slot />" not in layout:
+              raise RuntimeError("app/_layout.tsx anchors nahi mile!")
+
+          layout = layout.replace("function RootLayoutContent() {", splash_component, 1)
+          layout = layout.replace("<Slot />", "<Slot />\n      <SiftconLaunchOverlay />", 1)
+
+          with open(layout_file, "w", encoding="utf-8") as f:
+              f.write(layout)
+
+          print("All Siftcon upgrades applied cleanly!")
           EOF
 
       - name: Install and Prebuild Android
@@ -108,38 +245,47 @@ jobs:
           bun bundle:es
           bun expo prebuild -p android --clean --no-install
 
-      - name: Build Release APKs
-        run: ./gradlew assembleFullRelease
+      - name: Build arm64-v8a Release APK Only
+        run: ./gradlew assembleFullRelease -PreactNativeArchitectures=arm64-v8a
         working-directory: android
 
-      - name: Sign Release APKs
+      - name: Sign Release APK with Permanent Keystore
+        env:
+          SIFTCON_KEYSTORE_B64: ${{ secrets.SIFTCON_KEYSTORE_B64 }}
         run: |
           BUILD_TOOLS="/usr/local/lib/android/sdk/build-tools/$(ls /usr/local/lib/android/sdk/build-tools/ | tail -n 1)"
-          keytool -genkeypair -v \
-            -keystore siftcon.jks \
-            -alias siftcon \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass siftcon123 -keypass siftcon123 \
-            -dname "CN=ShawnSh, OU=Sift Horizon Interactive, O=Siftcon, L=Indore, S=MP, C=IN"
+          echo "$SIFTCON_KEYSTORE_B64" | base64 -d > siftcon.p12
 
           mkdir -p signed_apks
-          for apk in android/app/build/outputs/apk/full/release/*.apk; do
-            base=$(basename "$apk")
-            out=$(echo "$base" | sed -E 's/^app-full-/Siftcon-/; s/-release(-unsigned)?\.apk$/.apk/')
-            "$BUILD_TOOLS/zipalign" -p -f 4 "$apk" "aligned_$base"
+          for apk in android/app/build/outputs/apk/full/release/*arm64-v8a*.apk; do
+            "$BUILD_TOOLS/zipalign" -p -f 4 "$apk" aligned.apk
             "$BUILD_TOOLS/apksigner" sign \
-              --ks siftcon.jks \
+              --ks siftcon.p12 \
+              --ks-type PKCS12 \
               --ks-pass pass:siftcon123 \
               --key-pass pass:siftcon123 \
               --ks-key-alias siftcon \
-              --out "signed_apks/$out" \
-              "aligned_$base"
+              --out signed_apks/Siftcon-arm64-v8a.apk \
+              aligned.apk
           done
           ls -lh signed_apks/
 
-      - name: Upload Siftcon APKs
+      - name: Upload Siftcon APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Siftcon-APKs
-          path: signed_apks/*.apk
-          
+          name: Siftcon-APK
+          path: signed_apks/Siftcon-arm64-v8a.apk
+
+      - name: Auto-Publish to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(jq -r '.version' package.json)
+          TAG="v${VER}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" signed_apks/Siftcon-arm64-v8a.apk --clobber
+          else
+            gh release create "$TAG" signed_apks/Siftcon-arm64-v8a.apk \
+              --title "Siftcon $TAG" \
+              --notes "Clean Siftcon build with seamless launch animation, streamlined settings, and permanent signing."
+          fi
